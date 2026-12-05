@@ -1,0 +1,179 @@
+//This code scraps data from website to get data from 25 prices
+
+function importUberCarData() {
+
+  // Fuente de información
+  var url = "https://autocifras.com/autos/";
+
+  // Nombre de la hoja de cálculo
+  var sheetName = "Data Uber Cars";
+
+  // Modelos seleccionados
+  var models = [
+    ["MG MG3", "MG MG3"],
+    ["Renault Kwid", "Renault Kwid"],
+    ["Changan Alsvin", "Changan Alsvin"],
+    ["Hyundai Grand i10", "Hyundai Grand i10"],
+    ["Nissan March", "Nissan March"],
+    ["BAIC U5 Plus", "BAIC U5 Plus"],
+    ["MG MG5", "MG MG5"],
+    ["Geely Emgrand", "Geely Emgrand"],
+    ["Mazda 2 Sedán", "Mazda Mazda2 Sedán"],
+    ["Suzuki Dzire", "Suzuki Dzire"],
+    ["Kia K3 Sedán", "Kia K3 Sedán"],
+    ["Nissan V-Drive", "Nissan V-Drive"],
+    ["Volkswagen Virtus", "Volkswagen Virtus"],
+    ["Mitsubishi Mirage G4", "Mitsubishi Mirage G4"],
+    ["Chevrolet Aveo", "Chevrolet Aveo"],
+    ["Toyota Yaris Sedán", "Toyota Yaris Sedán"],
+    ["Volkswagen Polo", "Volkswagen Polo"],
+    ["Suzuki Swift", "Suzuki Swift"],
+    ["SEAT Ibiza", "SEAT Ibiza"],
+    ["Chevrolet Onix", "Chevrolet Onix"],
+    ["Nissan Versa", "Nissan Versa"],
+    ["BYD Dolphin Mini", "BYD Dolphin Mini"],
+    ["Mazda 3 Sedán", "Mazda Mazda3 Sedán"],
+    ["Toyota Corolla", "Toyota Corolla"],
+    ["Volkswagen Jetta", "Volkswagen Jetta"]
+  ];
+
+  var options = {
+    method: "get",
+    muteHttpExceptions: true,
+    followRedirects: true,
+    headers: {
+      "Accept": "text/html",
+      "User-Agent": "Mozilla/5.0"
+    }
+  };
+
+  try {
+
+    Logger.log("Requesting car prices...");
+    Logger.log("URL: " + url);
+
+    // HTTP request
+    var response = UrlFetchApp.fetch(url, options);
+    var status = response.getResponseCode();
+
+    if (status !== 200) {
+      throw new Error("HTTP Error: " + status);
+    }
+
+    var html = response.getContentText();
+
+    // Remove scripts, styles and HTML tags
+    var content = html
+      .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+      .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/&nbsp;|&#160;/gi, " ")
+      .replace(/&aacute;/gi, "á")
+      .replace(/&oacute;/gi, "ó")
+      .replace(/\s+/g, " ");
+
+    // Prepare spreadsheet data
+    var sheetData = [["Modelo", "Precio"]];
+
+    var successCount = 0;
+    var errorCount = 0;
+
+    models.forEach(function(item) {
+
+      var model = item[0];
+      var searchName = item[1];
+
+      // Escape special regex characters
+      var escapedName = searchName.replace(
+        /[.*+?^${}()|[\]\\]/g, "\\$&"
+      );
+
+      // Extract price associated with model
+      var regex = new RegExp(
+        escapedName +
+        "\\s*Desde\\s*\\$\\s*([0-9,]+)",
+        "i"
+      );
+
+      var match = content.match(regex);
+      var price = null;
+
+      if (match) {
+
+        price = Number(match[1].replace(/,/g, ""));
+
+        if (isFinite(price) && price > 0) {
+          successCount++;
+          Logger.log(model + ": $" + price);
+        } else {
+          price = null;
+          errorCount++;
+        }
+
+      } else {
+
+        errorCount++;
+        Logger.log("Price not found: " + model);
+
+      }
+
+      sheetData.push([model, price]);
+
+    });
+
+    // Prevent overwriting existing data
+    // if some prices could not be extracted
+    if (successCount !== models.length) {
+      throw new Error(
+        "Only " + successCount + " of " +
+        models.length + " prices were found. " +
+        "Existing spreadsheet was not modified."
+      );
+    }
+
+    // Get or create spreadsheet
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var sheet = ss.getSheetByName(sheetName);
+
+    if (!sheet) {
+      sheet = ss.insertSheet(sheetName);
+    }
+
+    // Clear previous data from columns A and B
+    sheet.getRange(
+      1, 1, sheet.getMaxRows(), 2
+    ).clearContent();
+
+    // Write data in a single batch
+    sheet.getRange(
+      1, 1, sheetData.length, 2
+    ).setValues(sheetData);
+
+    // Currency formatting
+    sheet.getRange(
+      2, 2, sheetData.length - 1, 1
+    ).setNumberFormat('"$"#,##0.00');
+
+    // Header formatting
+    sheet.getRange("A1:B1")
+      .setBackground("#17365D") 
+      .setFontColor("#FFFFFF")
+      .setFontWeight("bold");
+
+    sheet.setFrozenRows(1);
+    sheet.autoResizeColumns(1, 2);
+
+    Logger.log("Import completed successfully.");
+    Logger.log("Valid records: " + successCount);
+    Logger.log("Errors: " + errorCount);
+
+  } catch (e) {
+
+    Logger.log("Import Error: " + e.toString());
+    Logger.log("Stack: " + e.stack);
+
+    throw e;
+
+  }
+
+}
