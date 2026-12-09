@@ -1,0 +1,223 @@
+function importCryptoData() {
+
+  // Bitso Public API
+  var url = "https://api.bitso.com/v3/ticker/";
+
+  // Options for HTTP request
+  var options = {
+    "method": "get",
+    "headers": {
+      "Accept": "application/json"
+    },
+    "muteHttpExceptions": true
+  };
+
+  Logger.log("Requesting cryptocurrency data...");
+
+  try {
+
+    // API request
+    var response = UrlFetchApp.fetch(url, options);
+    var status = response.getResponseCode();
+
+    Logger.log("HTTP Status: " + status);
+
+    if (status !== 200) {
+      throw new Error("HTTP Error: " + status);
+    }
+
+    // JSON processing
+    var json = JSON.parse(response.getContentText());
+
+    if (!json.success || !Array.isArray(json.payload)) {
+      throw new Error("Invalid API response");
+    }
+
+    var seriesData = json.payload;
+
+    // Filter cryptocurrency markets in USD only
+    seriesData = seriesData.filter(function(item) {
+
+      var pair = item.book.split("_");
+
+      return pair[1] === "usd"
+        && ["mxn", "usd", "eur", "brl", "ars", "cop", "clp", "pen"]
+          .indexOf(pair[0]) === -1;
+
+    });
+
+    // Sort alphabetically
+    seriesData.sort(function(a, b) {
+      return a.book.localeCompare(b.book);
+    });
+
+    // Numeric validation
+    function numeric(value) {
+
+      if (value === null || value === undefined || value === "") {
+        return "";
+      }
+
+      var number = Number(value);
+
+      return isFinite(number) ? number : "";
+
+    }
+
+    // Build 2D array
+    var sheetData = [];
+
+    // Headers
+    sheetData.push([
+      "Date",
+      "Cryptocurrency",
+      "Price USD",
+      "High 24h USD",
+      "Low 24h USD",
+      "Volume 24h",
+      "Bid USD",
+      "Ask USD",
+      "VWAP USD",
+      "Change 24h USD",
+      "Change 24h (%)"
+    ]);
+
+    // Data processing
+    seriesData.forEach(function(item) {
+
+      var symbol = item.book.split("_")[0].toUpperCase();
+
+      var last = numeric(item.last);
+      var change = numeric(item.change_24);
+
+      var previousPrice = last !== "" && change !== ""
+        ? last - change : 0;
+
+      var percentage = previousPrice > 0
+        ? change / previousPrice : "";
+
+      sheetData.push([
+        new Date(item.created_at),
+        symbol,
+        last,
+        numeric(item.high),
+        numeric(item.low),
+        numeric(item.volume),
+        numeric(item.bid),
+        numeric(item.ask),
+        numeric(item.vwap),
+        change,
+        percentage
+      ]);
+
+    });
+
+    var records = sheetData.length - 1;
+
+    if (records === 0) {
+      throw new Error("No USD cryptocurrency markets found");
+    }
+
+    Logger.log("Processed " + records + " valid records");
+
+    // Get or create spreadsheet
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var sheetName = "Data Crypto USD";
+    var sheet = ss.getSheetByName(sheetName);
+
+    if (!sheet) {
+      sheet = ss.insertSheet(sheetName);
+    }
+
+    // Expand sheet if necessary
+    if (sheet.getMaxRows() < sheetData.length) {
+      sheet.insertRowsAfter(
+        sheet.getMaxRows(),
+        sheetData.length - sheet.getMaxRows()
+      );
+    }
+
+    if (sheet.getMaxColumns() < 11) {
+      sheet.insertColumnsAfter(
+        sheet.getMaxColumns(),
+        11 - sheet.getMaxColumns()
+      );
+    }
+
+    // Clear previous data
+    sheet.clearContents();
+
+    // Write data
+    sheet.getRange(
+      1, 1, sheetData.length, 11
+    ).setValues(sheetData);
+
+    // Format headers
+    sheet.getRange(1, 1, 1, 11)
+      .setBackground("#17365D")
+      .setFontColor("#FFFFFF")
+      .setFontWeight("bold");
+
+    // Date formatting
+    sheet.getRange(2, 1, records, 1)
+      .setNumberFormat("dd/MM/yyyy HH:mm:ss");
+
+    // USD price formatting
+    sheet.getRange(2, 3, records, 3)
+      .setNumberFormat('"$"#,##0.00######');
+
+    // Volume formatting
+    sheet.getRange(2, 6, records, 1)
+      .setNumberFormat("#,##0.00######");
+
+    // Bid, Ask, VWAP and Change
+    sheet.getRange(2, 7, records, 4)
+      .setNumberFormat('"$"#,##0.00######');
+
+    // Percentage formatting
+    sheet.getRange(2, 11, records, 1)
+      .setNumberFormat("0.00%");
+
+    // Conditional formatting
+    var changeRange = sheet.getRange(2, 11, records, 1);
+
+    var positiveRule = SpreadsheetApp
+      .newConditionalFormatRule()
+      .whenNumberGreaterThan(0)
+      .setFontColor("#008000")
+      .setRanges([changeRange])
+      .build();
+
+    var negativeRule = SpreadsheetApp
+      .newConditionalFormatRule()
+      .whenNumberLessThan(0)
+      .setFontColor("#CC0000")
+      .setRanges([changeRange])
+      .build();
+
+    sheet.setConditionalFormatRules([
+      positiveRule,
+      negativeRule
+    ]);
+
+    // Freeze headers
+    sheet.setFrozenRows(1);
+
+    // Auto-resize columns
+    sheet.autoResizeColumns(1, 11);
+
+    Logger.log(
+      "Successfully wrote " + records + " cryptocurrency records"
+    );
+
+  } catch (e) {
+
+    Logger.log("Import Error: " + e.toString());
+    Logger.log("Stack: " + e.stack);
+
+    throw e;
+
+  }
+
+}
+
