@@ -1,0 +1,453 @@
+
+/*
+ * Proyecto de inversión - Restaurante de Cortes Finos
+ * Web Scraping - Mercado mexicano de carne
+ * Google Apps Script
+ * Metodología de referencia: Dr. Robert Hernández Martínez
+ */
+
+function importCortesFinosData() {
+
+  var fecha = new Date();
+  var data = [];
+
+  var fuentes = [
+    {
+      nombre: "Alimentos La Guadalupana",
+      url: "https://www.alimentos-laguadalupana.com.mx/CARNICERIA/Prods_finecuts.html",
+      parser: parseGuadalupana
+    },
+    {
+      nombre: "Carnes MAG",
+      url: "https://carnesmag.mx/productos/busqueda/cortes-nacionales",
+      parser: parseCarnesMAG
+    },
+    {
+      nombre: "DSPC",
+      url: "https://dspc.mx/productos",
+      parser: parseDSPC
+    }
+  ];
+
+  // HTTP request options
+  var options = {
+    method: "get",
+    followRedirects: true,
+    muteHttpExceptions: true,
+    headers: {
+      "Accept": "text/html,application/xhtml+xml",
+      "User-Agent": "Mozilla/5.0"
+    }
+  };
+
+  // Data collection
+  fuentes.forEach(function(fuente) {
+
+    try {
+
+      Logger.log("Requesting data from " + fuente.nombre);
+      Logger.log("URL: " + fuente.url);
+
+      var response = UrlFetchApp.fetch(
+        fuente.url, options
+      );
+
+      var status = response.getResponseCode();
+
+      if (status !== 200) {
+        throw new Error("HTTP Error: " + status);
+      }
+
+      var html = response.getContentText();
+      var productos = fuente.parser(html);
+
+      if (productos.length === 0) {
+        throw new Error("No products extracted");
+      }
+
+      productos.forEach(function(item) {
+
+        var corte = normalizarCorte(item.nombre);
+
+        if (!corte || item.precio <= 0 || item.peso <= 0) {
+          return;
+        }
+
+        var precioKg = item.precio / item.peso;
+
+        data.push([
+          fecha,
+          corte,
+          item.nombre,
+          fuente.nombre,
+          item.precio,
+          item.peso,
+          precioKg,
+          item.nota,
+          fuente.url
+        ]);
+
+      });
+
+      Logger.log(
+        fuente.nombre + ": " +
+        productos.length + " records extracted"
+      );
+
+    } catch (e) {
+
+      Logger.log(
+        "Import Error - " +
+        fuente.nombre + ": " + e.toString()
+      );
+
+    }
+
+  });
+
+  // Remove duplicate records
+  var registros = new Set();
+
+  data = data.filter(function(row) {
+
+    var key = [
+      row[2], row[3], row[4], row[5]
+    ].join("|");
+
+    if (registros.has(key)) {
+      return false;
+    }
+
+    registros.add(key);
+
+    return true;
+
+  });
+
+  if (data.length === 0) {
+    throw new Error(
+      "No valid data. Previous spreadsheet preserved."
+    );
+  }
+
+  // Sort by cut and price
+  data.sort(function(a, b) {
+
+    return a[1].localeCompare(b[1]) ||
+           a[6] - b[6];
+
+  });
+
+  // Get or create spreadsheet
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheetName = "Data Cortes Finos";
+  var sheet = ss.getSheetByName(sheetName);
+
+  if (!sheet) {
+    sheet = ss.insertSheet(sheetName);
+  }
+
+  sheet.clearContents();
+
+  // Spreadsheet headers
+  var sheetData = [[
+    "Fecha",
+    "Corte",
+    "Producto",
+    "Proveedor",
+    "Precio MXN",
+    "Peso KG",
+    "Precio MXN/KG",
+    "Observaciones",
+    "Fuente URL"
+  ]].concat(data);
+
+  // Batch writing
+  sheet.getRange(
+    1, 1, sheetData.length, 9
+  ).setValues(sheetData);
+
+  // Format columns
+  sheet.getRange(2, 1, data.length, 1)
+    .setNumberFormat("dd/MM/yyyy");
+
+  sheet.getRange(2, 5, data.length, 1)
+    .setNumberFormat('"$"#,##0.00');
+
+  sheet.getRange(2, 6, data.length, 1)
+    .setNumberFormat("0.00");
+
+  sheet.getRange(2, 7, data.length, 1)
+    .setNumberFormat('"$"#,##0.00');
+
+  // Header formatting
+  sheet.getRange(1, 1, 1, 9)
+    .setBackground("#202124")
+    .setFontColor("#FFFFFF")
+    .setFontWeight("bold");
+
+  sheet.setFrozenRows(1);
+  sheet.autoResizeColumns(1, 9);
+
+  Logger.log(
+    "Successfully imported " +
+    data.length + " valid records"
+  );
+
+}
+
+
+// ========================================
+// HTML TEXT CLEANING
+// ========================================
+
+function limpiarHTML(html) {
+
+  return html
+
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "")
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, "")
+    .replace(/<[^>]+>/g, " ")
+
+    .replace(/&nbsp;|&#160;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&ntilde;/gi, "ñ")
+    .replace(/&Ntilde;/g, "Ñ")
+    .replace(/&aacute;/gi, "á")
+    .replace(/&eacute;/gi, "é")
+    .replace(/&iacute;/gi, "í")
+    .replace(/&oacute;/gi, "ó")
+    .replace(/&uacute;/gi, "ú")
+
+    .replace(/&#(\d+);/g, function(m, n) {
+      return String.fromCharCode(Number(n));
+    })
+
+    .replace(/\s+/g, " ")
+    .trim();
+
+}
+
+
+// ========================================
+// PRICE CONVERSION
+// ========================================
+
+function convertirPrecio(value) {
+
+  return parseFloat(value.replace(/,/g, ""));
+
+}
+
+
+// ========================================
+// SOURCE 1 - ALIMENTOS LA GUADALUPANA
+// ========================================
+
+function parseGuadalupana(html) {
+
+  var data = [];
+  var texto = limpiarHTML(html);
+
+  var regex =
+    /([A-ZÁÉÍÓÚÑ\- ]{3,40}?)\s+PREMIUM DE RES\s+\$\s*([\d,.]+)\s+precio por kilogramo/gi;
+
+  var match;
+
+  while ((match = regex.exec(texto)) !== null) {
+
+    data.push({
+      nombre: match[1].trim(),
+      precio: convertirPrecio(match[2]),
+      peso: 1,
+      nota: "Precio por kilogramo"
+    });
+
+  }
+
+  return data;
+
+}
+
+
+// ========================================
+// SOURCE 2 - CARNES MAG
+// ========================================
+
+function parseCarnesMAG(html) {
+
+  var data = [];
+  var regex = /<a\b[^>]*>([\s\S]*?)<\/a>/gi;
+
+  var match;
+
+  while ((match = regex.exec(html)) !== null) {
+
+    var texto = limpiarHTML(match[1]);
+
+    var producto = texto.match(
+      /^(.+?)\s*\$\s*([\d,.]+)\s*(.+)$/i
+    );
+
+    if (!producto) {
+      continue;
+    }
+
+    var nombre = producto[1].trim();
+    var precio = convertirPrecio(producto[2]);
+    var unidad = producto[3].trim();
+
+    var peso = 0;
+    var nota = "";
+
+    // Direct price per kilogram
+    if (/^kg$/i.test(unidad)) {
+
+      peso = 1;
+      nota = "Precio por kilogramo";
+
+    } else {
+
+      // Package weight
+      var cantidad = unidad.match(
+        /(\d+(?:[.,]\d+)?)\s*(kg|grs?|gramos|g)\b/i
+      );
+
+      if (!cantidad) {
+        continue;
+      }
+
+      peso = parseFloat(
+        cantidad[1].replace(",", ".")
+      );
+
+      // Grams to kilograms
+      if (cantidad[2].toLowerCase() !== "kg") {
+        peso = peso / 1000;
+      }
+
+      nota = /aprox/i.test(unidad)
+        ? "Peso aproximado"
+        : "Precio convertido a kilogramo";
+
+    }
+
+    if (peso > 0) {
+
+      data.push({
+        nombre: nombre,
+        precio: precio,
+        peso: peso,
+        nota: nota
+      });
+
+    }
+
+  }
+
+  return data;
+
+}
+
+
+// ========================================
+// SOURCE 3 - DSPC WHOLESALE CATALOG
+// ========================================
+
+function parseDSPC(html) {
+
+  var data = [];
+  var rowRegex = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+
+  var row;
+
+  while ((row = rowRegex.exec(html)) !== null) {
+
+    var cells = [];
+    var cellRegex = /<td\b[^>]*>([\s\S]*?)<\/td>/gi;
+
+    var cell;
+
+    while ((cell = cellRegex.exec(row[1])) !== null) {
+      cells.push(limpiarHTML(cell[1]));
+    }
+
+    if (cells.length < 3) {
+      continue;
+    }
+
+    var nombre = cells[0]
+      .replace(/\s*kg$/i, "")
+      .trim();
+
+    var unidad = cells[1].trim();
+
+    if (!/^kg$/i.test(unidad)) {
+      continue;
+    }
+
+    var precio = cells[2].match(
+      /\$\s*([\d,.]+)/
+    );
+
+    if (!precio) {
+      continue;
+    }
+
+    data.push({
+      nombre: nombre,
+      precio: convertirPrecio(precio[1]),
+      peso: 1,
+      nota: "Precio publicado de mayoreo"
+    });
+
+  }
+
+  return data;
+
+}
+
+
+// ========================================
+// CUT NAME NORMALIZATION
+// ========================================
+
+function normalizarCorte(nombre) {
+
+  var texto = nombre
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toUpperCase();
+
+  var cortes = [
+    [/RIB[\s-]*EYE/, "Rib Eye"],
+    [/NEW[\s-]*YORK/, "New York"],
+    [/TOMAHAWK/, "Tomahawk"],
+    [/PORTERHOUSE/, "Porterhouse"],
+    [/PICANA/, "Picaña"],
+    [/T[\s-]*BONE/, "T-Bone"],
+    [/TOP[\s-]*SIRLOIN/, "Top Sirloin"],
+    [/SIRLOIN/, "Sirloin"],
+    [/ARRACHERA/, "Arrachera"],
+    [/FILETE/, "Filete de res"],
+    [/CHURRASCO/, "Churrasco"],
+    [/COWBOY/, "Cowboy"],
+    [/BRISKET/, "Brisket"],
+    [/CABRERIA/, "Cabrería"],
+    [/SHORT[\s-]*RIB/, "Short Rib"],
+    [/ASADO DE TIRA/, "Asado de tira"],
+    [/ENTRANA/, "Entraña"],
+    [/VACIO/, "Vacío"]
+  ];
+
+  for (var i = 0; i < cortes.length; i++) {
+
+    if (cortes[i][0].test(texto)) {
+      return cortes[i][1];
+    }
+
+  }
+
+  return null;
+
+}
