@@ -1,0 +1,167 @@
+
+function simulacionMonteCarlo() {
+
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const cash = ss.getSheetByName("Cash Flow");
+
+  // INPUTS
+  const simulaciones = 10000;
+  const periodos = 132;
+  const inversionTotal = 1500000;
+  const credito = 500000;
+  const capitalPropio = inversionTotal - credito;
+  const trema = 0.25;
+  const tasaMensual = Math.pow(1 + trema, 1 / 12) - 1;
+
+  // Importar datos del CASH FLOW
+  const datos = cash.getRange("C4:ED16").getValues();
+
+  const ingresos = datos[0];
+  const carne = datos[11];
+  const mensualidad = datos[10][0];
+
+  const gastosFijos = [];
+
+  for (let m = 0; m < periodos; m++) {
+
+    let gastos = 0;
+
+    // Arrendamiento, salarios, servicios y mantenimiento
+    for (let f = 3; f <= 9; f++) {
+      gastos += Number(datos[f][m]);
+    }
+
+    // Cargas patronales
+    gastos += Number(datos[12][m]);
+
+    gastosFijos.push(gastos);
+  }
+
+  // Distribución triangular
+  function triangular(min, moda, max) {
+
+    const u = Math.random();
+    const limite = (moda - min) / (max - min);
+
+    if (u < limite) {
+      return min + Math.sqrt(
+        u * (max - min) * (moda - min)
+      );
+    }
+
+    return max - Math.sqrt(
+      (1 - u) * (max - min) * (max - moda)
+    );
+  }
+
+  const resultados = [[
+    "Simulación",
+    "Variación demanda",
+    "Variación costo carne",
+    "Variación gastos fijos",
+    "VPN"
+  ]];
+
+  // MONTE CARLO
+  for (let i = 1; i <= simulaciones; i++) {
+
+    const demanda = triangular(0.60, 1.00, 1.20);
+    const costoCarne = triangular(0.90, 1.00, 1.30);
+    const costoFijo = triangular(0.95, 1.00, 1.15);
+
+    let vpn = -capitalPropio;
+
+    for (let m = 0; m < periodos; m++) {
+
+      const ingresoSimulado =
+        ingresos[m] * demanda;
+
+      const carneSimulada =
+        carne[m] * demanda * costoCarne;
+
+      const gastosSimulados =
+        gastosFijos[m] * costoFijo;
+
+      const deuda = m < 36 ? mensualidad : 0;
+
+      const flujo =
+        ingresoSimulado -
+        carneSimulada -
+        gastosSimulados -
+        deuda;
+
+      vpn += flujo / Math.pow(
+        1 + tasaMensual, m + 1
+      );
+    }
+
+    resultados.push([
+      i,
+      demanda - 1,
+      costoCarne - 1,
+      costoFijo - 1,
+      vpn
+    ]);
+  }
+
+  // Crear hoja de resultados
+  let hoja = ss.getSheetByName("Monte Carlo");
+
+  if (!hoja) {
+    hoja = ss.insertSheet("Monte Carlo");
+  }
+
+  hoja.clearContents();
+
+  if (hoja.getMaxRows() < simulaciones + 1) {
+    hoja.insertRowsAfter(
+      hoja.getMaxRows(),
+      simulaciones + 1 - hoja.getMaxRows()
+    );
+  }
+
+  hoja.getRange(
+    1, 1, resultados.length, 5
+  ).setValues(resultados);
+
+  // Formato
+  hoja.getRange("A1:E1")
+    .setBackground("#17365D")
+    .setFontColor("#FFFFFF")
+    .setFontWeight("bold");
+
+  hoja.getRange("B2:D10001")
+    .setNumberFormat("0.00%");
+
+  hoja.getRange("E2:E10001")
+    .setNumberFormat("$#,##0.00");
+
+  // OUTPUTS
+  hoja.getRange("G1:H9").setValues([
+    ["Indicador", "Resultado"],
+    ["Simulaciones", "=COUNT(E2:E10001)"],
+    ["VPN esperado", "=AVERAGE(E2:E10001)"],
+    ["VPN mínimo", "=MIN(E2:E10001)"],
+    ["VPN máximo", "=MAX(E2:E10001)"],
+    ["Desviación estándar", "=STDEV(E2:E10001)"],
+    ["Percentil 5", "=PERCENTILE(E2:E10001,0.05)"],
+    ["VaR relativo al 95%", "=H3-H7"],
+    ["Probabilidad VPN negativo",
+     '=COUNTIF(E2:E10001,"<0")/COUNT(E2:E10001)']
+  ]);
+
+  hoja.getRange("G1:H1")
+    .setBackground("#17365D")
+    .setFontColor("#FFFFFF")
+    .setFontWeight("bold");
+
+  hoja.getRange("H3:H8")
+    .setNumberFormat("$#,##0.00");
+
+  hoja.getRange("H9").setNumberFormat("0.00%");
+
+  hoja.setFrozenRows(1);
+  hoja.autoResizeColumns(1, 8);
+
+  Logger.log("10,000 simulaciones completadas.");
+}
