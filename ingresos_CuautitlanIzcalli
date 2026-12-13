@@ -1,0 +1,251 @@
+/*
+ * Proyecto de inversion - Restaurante de Cortes Finos
+ * Estudio socioeconomico - Cuautitlan Izcalli
+ * Fuente: INEGI - ICMM 2024
+ * Google Apps Script
+ */
+
+function importIngresosIzcalli() {
+
+  // Municipality configuration
+  var cvegeo = "15121";
+  var municipio = "Cuautitlán Izcalli";
+  var entidad = "Estado de México";
+  var year = 2024;
+
+  // INEGI Open Data
+  var url =
+    "https://www.inegi.org.mx/contenidos/" +
+    "investigacion/icmm/datosabiertos/" +
+    "conjunto_de_datos_icmm_2024_csv.zip";
+
+  var options = {
+    method: "get",
+    followRedirects: true,
+    muteHttpExceptions: true
+  };
+
+  Logger.log("Requesting INEGI data...");
+  Logger.log("URL: " + url);
+
+  try {
+
+    // HTTP request
+    var response = UrlFetchApp.fetch(url, options);
+
+    if (response.getResponseCode() !== 200) {
+      throw new Error(
+        "HTTP Error: " + response.getResponseCode()
+      );
+    }
+
+    // Unzip official dataset
+    var zip = response.getBlob()
+      .setContentType("application/zip");
+
+    var files = Utilities.unzip(zip);
+
+    Logger.log("ZIP files: " + files.length);
+
+    var csv = null;
+
+    // Find main CSV dataset
+    files.forEach(function(file) {
+
+      Logger.log("File: " + file.getName());
+
+      if (/conjunto_de_datos_icmm_2024\.csv$/i
+          .test(file.getName())) {
+
+        csv = file.getDataAsString("UTF-8");
+
+      }
+
+    });
+
+    if (!csv) {
+      throw new Error("Main CSV file not found");
+    }
+
+    // Remove BOM
+    csv = csv.replace(/^\uFEFF/, "");
+
+    // Parse CSV
+    var rows = Utilities.parseCsv(csv);
+
+    Logger.log("Raw records: " + rows.length);
+
+    // Normalize headers
+    var headers = rows[0].map(function(h) {
+      return h.trim().toLowerCase();
+    });
+
+    Logger.log("Headers: " + headers.join(", "));
+
+    // Find column indexes
+    var colGeo = headers.indexOf("cvegeo");
+    var colEst = headers.indexOf("est");
+    var colIngreso = headers.indexOf("icpth");
+
+    if (
+      colGeo === -1 ||
+      colEst === -1 ||
+      colIngreso === -1
+    ) {
+      throw new Error("Required columns not found");
+    }
+
+    // Statistical indicators
+    var resultados = {};
+
+    // Filter municipality
+    for (var i = 1; i < rows.length; i++) {
+
+      var row = rows[i];
+
+      if (String(row[colGeo]).trim() !== cvegeo) {
+        continue;
+      }
+
+      var indicador = String(row[colEst]).trim();
+
+      var valor = parseFloat(
+        String(row[colIngreso]).replace(/,/g, "")
+      );
+
+      if (!isNaN(valor)) {
+        resultados[indicador] = valor;
+      }
+
+    }
+
+    Logger.log(
+      "Municipal data: " + JSON.stringify(resultados)
+    );
+
+    // Validate required indicators
+    ["1", "2", "3", "4", "5"].forEach(function(key) {
+
+      if (!Number.isFinite(resultados[key])) {
+        throw new Error("Missing indicator: " + key);
+      }
+
+    });
+
+    // INEGI statistical values
+    var trimestral = resultados["1"];
+    var errorEstandar = resultados["2"];
+    var limiteInferior = resultados["3"];
+    var limiteSuperior = resultados["4"];
+    var coefVariacion = resultados["5"];
+
+    // Derived economic indicators
+    var mensual = trimestral / 3;
+    var anual = trimestral * 4;
+
+    // Spreadsheet configuration
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+
+    var sheetName = "Data Ingresos Izcalli";
+
+    var sheet = ss.getSheetByName(sheetName);
+
+    if (!sheet) {
+      sheet = ss.insertSheet(sheetName);
+    }
+
+    // Build data array
+    var data = [
+
+      ["Indicador", "Valor", "Unidad"],
+
+      ["Municipio", municipio, ""],
+      ["Entidad", entidad, ""],
+      ["Clave geoestadística", cvegeo, ""],
+      ["Año de referencia", year, ""],
+
+      ["Ingreso promedio trimestral",
+       trimestral, "MXN/Hogar"],
+
+      ["Ingreso equivalente mensual",
+       mensual, "MXN/Hogar"],
+
+      ["Ingreso equivalente anual",
+       anual, "MXN/Hogar"],
+
+      ["Error estándar trimestral",
+       errorEstandar, "MXN"],
+
+      ["Límite inferior trimestral",
+       limiteInferior, "MXN"],
+
+      ["Límite superior trimestral",
+       limiteSuperior, "MXN"],
+
+      ["Límite inferior mensual",
+       limiteInferior / 3, "MXN"],
+
+      ["Límite superior mensual",
+       limiteSuperior / 3, "MXN"],
+
+      ["Coeficiente de variación",
+       coefVariacion / 100, "%"],
+
+      ["Nivel de confianza", 0.90, "%"],
+
+      ["Fecha de consulta", new Date(), ""],
+
+      ["Fuente", "INEGI - ICMM 2024", ""],
+
+      ["URL", url, ""]
+
+    ];
+
+    // Clear previous data after validation
+    sheet.clearContents();
+
+    // Write data
+    sheet.getRange(1, 1, data.length, 3)
+      .setValues(data);
+
+    // Currency formatting
+    sheet.getRange("B6:B13")
+      .setNumberFormat('"$"#,##0.00');
+
+    // Percentage formatting
+    sheet.getRange("B14:B15")
+      .setNumberFormat("0.00%");
+
+    // Date formatting
+    sheet.getRange("B16")
+      .setNumberFormat("dd/MM/yyyy");
+
+    // Header formatting
+    sheet.getRange("A1:C1")
+      .setBackground("#202124")
+      .setFontColor("#FFFFFF")
+      .setFontWeight("bold");
+
+    // Highlight monthly income
+    sheet.getRange("A7:C7")
+      .setBackground("#D9EAD3")
+      .setFontWeight("bold");
+
+    sheet.setFrozenRows(1);
+    sheet.autoResizeColumns(1, 3);
+    sheet.setColumnWidth(2, 260);
+
+    Logger.log("Import successful");
+    Logger.log("Municipality: " + municipio);
+    Logger.log("Monthly income: $" + mensual.toFixed(2));
+
+  } catch (e) {
+
+    Logger.log("Import Error: " + e.toString());
+    Logger.log("Stack: " + e.stack);
+
+    throw e;
+
+  }
+
+}
