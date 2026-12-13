@@ -1,0 +1,250 @@
+/*
+ * Proyecto de inversión - Restaurante de Cortes Finos
+ * Análisis de precios de arrendamiento comercial
+ * Cuautitlán Izcalli, Estado de México
+ * Google Apps Script
+ * Metodología de referencia: Dr. Robert Hernández Martínez
+ */
+
+function importArrendamientoData() {
+
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var fecha = new Date(2026, 11, 12);
+
+  // ========================================
+  // PROJECT PARAMETERS
+  // ========================================
+
+  var superficieProyecto = 200;
+  var precioReferenciaM2 = 258;
+
+  // ========================================
+  // DATA SOURCES - MANUAL COLLECTION
+  // ========================================
+
+  var fuentes = [
+    {
+      zona: "Santa Rosa de Lima",
+      superficie: 200,
+      renta: 35000,
+      proveedor: "Pincali",
+      url: "https://www.pincali.com/inmueble/se-renta-local-en-cuautitlan-izcalli-santa-rosa-de-lima"
+    },
+    {
+      zona: "Centro Urbano",
+      superficie: 155,
+      renta: 35000,
+      proveedor: "Pincali",
+      url: "https://www.pincali.com/inmueble/local-comercial-en-renta-temoaya-centro-urbano-cuautitlan-izcalli-cuautitlan-izcalli-centro-urbano"
+    },
+    {
+      zona: "La Quebrada",
+      superficie: 150,
+      renta: 45000,
+      proveedor: "Pincali",
+      url: "https://www.pincali.com/inmueble/local-en-renta-la-quebrada-cuautitlan-izcalli-estado-de-mexico"
+    },
+    {
+      zona: "Lago de Guadalupe",
+      superficie: 200,
+      renta: 60000,
+      proveedor: "Pincali",
+      url: "https://www.pincali.com/inmueble/local-comercial-en-renta-cuautitlan-izcalli-200-m2-36f1ae67-0c15-4f98-b106-9d57ec4e4cf3"
+    },
+    {
+      zona: "Plaza Rotherdam Perinorte",
+      superficie: 200.51,
+      renta: 80204,
+      proveedor: "Mudafy",
+      url: "https://mudafy.com.mx/comercios/cuautitlan-izcalli-comercio-en-renta-478531"
+    }
+  ];
+
+  // ========================================
+  // DATA PROCESSING
+  // ========================================
+
+  var data = [];
+  var registros = new Set();
+
+  fuentes.forEach(function(item) {
+
+    if (
+      !Number.isFinite(item.superficie) ||
+      !Number.isFinite(item.renta) ||
+      item.superficie <= 0 ||
+      item.renta <= 0
+    ) {
+      return;
+    }
+
+    if (registros.has(item.url)) {
+      return;
+    }
+
+    registros.add(item.url);
+
+    data.push([
+      fecha,
+      item.zona,
+      "Cuautitlán Izcalli",
+      item.superficie,
+      item.renta,
+      item.renta / item.superficie,
+      item.proveedor,
+      item.url,
+      "Consulta manual"
+    ]);
+
+  });
+
+  if (data.length === 0) {
+    throw new Error(
+      "No valid data. Previous spreadsheet preserved."
+    );
+  }
+
+  // Sort by price per square meter
+  data.sort(function(a, b) {
+    return a[5] - b[5];
+  });
+
+  // ========================================
+  // CREATE SPREADSHEET
+  // ========================================
+
+  var sheetName = "Data Arrendamiento";
+  var sheet = ss.getSheetByName(sheetName);
+
+  if (!sheet) {
+    sheet = ss.insertSheet(sheetName);
+  }
+
+  if (sheet.getFilter()) {
+    sheet.getFilter().remove();
+  }
+
+  sheet.clearContents();
+
+  var sheetData = [[
+    "Fecha de consulta",
+    "Zona",
+    "Municipio",
+    "Superficie M2",
+    "Renta mensual MXN",
+    "Precio MXN/M2",
+    "Portal inmobiliario",
+    "Fuente URL",
+    "Método de obtención"
+  ]].concat(data);
+
+  sheet.getRange(
+    1, 1, sheetData.length, 9
+  ).setValues(sheetData);
+
+  // ========================================
+  // DYNAMIC PRICE PER SQUARE METER
+  // ========================================
+
+  for (var i = 2; i <= sheetData.length; i++) {
+
+    sheet.getRange(i, 6)
+      .setFormula("=E" + i + "/D" + i);
+
+  }
+
+  // ========================================
+  // STATISTICAL ANALYSIS
+  // ========================================
+
+  var resumen = [
+    ["ANÁLISIS ESTADÍSTICO", "VALOR"],
+    ["Inmuebles analizados", "=COUNT(F2:F)"],
+    ["Precio mínimo MXN/M2", "=MIN(F2:F)"],
+    ["Precio promedio MXN/M2", "=AVERAGE(F2:F)"],
+    ["Mediana MXN/M2", "=MEDIAN(F2:F)"],
+    ["Precio máximo MXN/M2", "=MAX(F2:F)"],
+    ["Desviación estándar", "=STDEV(F2:F)"],
+    ["", ""],
+    ["PROYECCIÓN DEL RESTAURANTE", "VALOR"],
+    ["Superficie proyectada M2", superficieProyecto],
+    ["Referencia Mudafy MXN/M2", precioReferenciaM2],
+    ["Renta mensual estimada", "=K10*K11"],
+    ["Renta mensual presupuestada", "=ROUNDUP(K12/1000)*1000"],
+    ["Renta anual presupuestada", "=K13*12"],
+    ["Depósito de garantía (meses)", 2],
+    ["Depósito de garantía MXN", "=K13*K15"],
+    ["Primer mes de renta", "=K13"],
+    ["Desembolso inicial", "=K16+K17"],
+    ["Fuente de referencia",
+      "https://mudafy.com.mx/renta/comercios/estado-de-mexico-cuautitlan-izcalli"],
+    ["Fecha de referencia", fecha]
+  ];
+
+  sheet.getRange(
+    1, 10, resumen.length, 2
+  ).setValues(resumen);
+
+  // ========================================
+  // SPREADSHEET FORMATTING
+  // ========================================
+
+  sheet.getRange(1, 1, 1, 9)
+    .setBackground("#202124")
+    .setFontColor("#FFFFFF")
+    .setFontWeight("bold");
+
+  sheet.getRange("J1:K1")
+    .setBackground("#202124")
+    .setFontColor("#FFFFFF")
+    .setFontWeight("bold");
+
+  sheet.getRange("J9:K9")
+    .setBackground("#202124")
+    .setFontColor("#FFFFFF")
+    .setFontWeight("bold");
+
+  sheet.getRange(2, 1, data.length, 1)
+    .setNumberFormat("dd/MM/yyyy");
+
+  sheet.getRange(2, 4, data.length, 1)
+    .setNumberFormat("0.00");
+
+  sheet.getRange(2, 5, data.length, 2)
+    .setNumberFormat('"$"#,##0.00');
+
+  sheet.getRange("K3:K7")
+    .setNumberFormat('"$"#,##0.00');
+
+  sheet.getRange("K11:K14")
+    .setNumberFormat('"$"#,##0.00');
+
+  sheet.getRange("K16:K18")
+    .setNumberFormat('"$"#,##0.00');
+
+  sheet.getRange("K20")
+    .setNumberFormat("dd/MM/yyyy");
+
+  sheet.getRange("J13:K14")
+    .setBackground("#D9EAD3")
+    .setFontWeight("bold");
+
+  sheet.getRange("J18:K18")
+    .setBackground("#D9EAD3")
+    .setFontWeight("bold");
+
+  sheet.setFrozenRows(1);
+  sheet.autoResizeColumns(1, 11);
+  sheet.setColumnWidth(8, 300);
+  sheet.setColumnWidth(11, 180);
+
+  sheet.getRange(
+    1, 1, sheetData.length, 9
+  ).createFilter();
+
+  Logger.log(
+    "Successfully imported " +
+    data.length + " valid records"
+  );
+
+}
