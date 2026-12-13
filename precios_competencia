@@ -1,0 +1,383 @@
+/*
+ * Proyecto de inversión - Restaurante de Cortes Finos
+ * 2.6. Análisis de la competencia
+ * Cuautitlán Izcalli, Estado de México
+ * Google Apps Script
+ * Metodología de referencia: Dr. Robert Hernández Martínez
+ */
+
+function importCompetenciaData() {
+
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var data = [];
+  var fechaConsulta = new Date(2026, 11, 12);
+
+  // ========================================
+  // DATA SOURCES
+  // ========================================
+
+  var fuentes = [
+    {
+      nombre: "Zone Cortes & Snacks",
+      municipio: "Cuautitlán Izcalli",
+      plataforma: "Uber Eats",
+      url: "https://www.ubereats.com/mx/store/zone-cortes-%26-sancks/8CnhiZ7OSeiMpVHUY4hsqw",
+
+      // Manually collected menu text
+      texto: `
+        Rib Eye (300 grms) $437.00
+        New York (300 grms) $368.00
+        Arrachera (300 grms) $368.00
+        Picaña (300 grms) $454.00
+        Top Sirloin (300 grms) $394.00
+        Rib Eye (500 grms) $469.00
+      `,
+
+      observaciones: "Incluye guarniciones",
+      automatizado: false
+    },
+    {
+      nombre: "El Asado Izcalli",
+      municipio: "Cuautitlán Izcalli",
+      plataforma: "Uber Eats",
+      url: "https://www.ubereats.com/mx/store/el-asado-izcalli/HK4Cgx4FRfWrtV_1kHEUlg",
+
+      texto: `
+        Rib Eye (320 grs) $670.00
+        New York (320 grs) $670.00
+      `,
+
+      observaciones: "Incluye acompañamientos",
+      automatizado: false
+    }
+  ];
+
+  // ========================================
+  // DATA COLLECTION
+  // ========================================
+
+  fuentes.forEach(function(fuente) {
+
+    try {
+
+      Logger.log("Processing: " + fuente.nombre);
+
+      var texto = fuente.texto;
+      var fecha = fechaConsulta;
+
+      // Enable only for authorized web sources
+      if (fuente.automatizado === true) {
+
+        if (fuente.autorizado !== true) {
+          throw new Error("Web extraction not authorized");
+        }
+
+        var response = UrlFetchApp.fetch(fuente.url, {
+          method: "get",
+          followRedirects: true,
+          muteHttpExceptions: true
+        });
+
+        var status = response.getResponseCode();
+
+        if (status !== 200) {
+          throw new Error("HTTP Error: " + status);
+        }
+
+        texto = limpiarMenuCompetencia(
+          response.getContentText()
+        );
+
+        fecha = new Date();
+
+      }
+
+      var productos = parseMenuCompetencia(texto);
+
+      if (productos.length === 0) {
+        throw new Error("No valid products extracted");
+      }
+
+      productos.forEach(function(item) {
+
+        var precioKg =
+          item.precio / (item.gramos / 1000);
+
+        var precio100g =
+          item.precio / item.gramos * 100;
+
+        data.push([
+          fecha,
+          fuente.nombre,
+          fuente.municipio,
+          item.corte,
+          item.gramos,
+          item.precio,
+          precioKg,
+          precio100g,
+          fuente.plataforma,
+          fuente.observaciones,
+          fuente.url,
+          fuente.automatizado
+            ? "Web scraping"
+            : "Consulta manual"
+        ]);
+
+      });
+
+      Logger.log(
+        fuente.nombre + ": " +
+        productos.length + " records imported"
+      );
+
+    } catch (e) {
+
+      Logger.log(
+        "Import Error - " +
+        fuente.nombre + ": " + e.toString()
+      );
+
+    }
+
+  });
+
+  // ========================================
+  // REMOVE DUPLICATE RECORDS
+  // ========================================
+
+  var registros = new Set();
+
+  data = data.filter(function(row) {
+
+    var key = [
+      row[1],
+      row[3],
+      row[4],
+      row[5],
+      row[8]
+    ].join("|");
+
+    if (registros.has(key)) {
+      return false;
+    }
+
+    registros.add(key);
+    return true;
+
+  });
+
+  if (data.length === 0) {
+    throw new Error(
+      "No valid data. Previous spreadsheet preserved."
+    );
+  }
+
+  // ========================================
+  // SORT DATA
+  // ========================================
+
+  data.sort(function(a, b) {
+
+    return a[3].localeCompare(b[3]) ||
+           a[6] - b[6];
+
+  });
+
+  // ========================================
+  // CREATE SPREADSHEET
+  // ========================================
+
+  var sheetName = "Data Competencia";
+  var sheet = ss.getSheetByName(sheetName);
+
+  if (!sheet) {
+    sheet = ss.insertSheet(sheetName);
+  }
+
+  sheet.clearContents();
+
+  var sheetData = [[
+    "Fecha de consulta",
+    "Restaurante",
+    "Municipio",
+    "Corte",
+    "Peso GR",
+    "Precio MXN",
+    "Precio MXN/KG",
+    "Precio MXN/100G",
+    "Plataforma",
+    "Observaciones",
+    "Fuente URL",
+    "Método de obtención"
+  ]].concat(data);
+
+  sheet.getRange(
+    1, 1, sheetData.length, 12
+  ).setValues(sheetData);
+
+  // ========================================
+  // SPREADSHEET FORMATTING
+  // ========================================
+
+  sheet.getRange(2, 1, data.length, 1)
+    .setNumberFormat("dd/MM/yyyy");
+
+  sheet.getRange(2, 5, data.length, 1)
+    .setNumberFormat("0");
+
+  sheet.getRange(2, 6, data.length, 3)
+    .setNumberFormat('"$"#,##0.00');
+
+  sheet.getRange(1, 1, 1, 12)
+    .setBackground("#202124")
+    .setFontColor("#FFFFFF")
+    .setFontWeight("bold");
+
+  sheet.setFrozenRows(1);
+  sheet.autoResizeColumns(1, 12);
+
+  if (sheet.getFilter()) {
+    sheet.getFilter().remove();
+  }
+
+  sheet.getRange(
+    1, 1, sheetData.length, 12
+  ).createFilter();
+
+  Logger.log(
+    "Successfully imported " +
+    data.length + " valid records"
+  );
+
+}
+
+
+// ========================================
+// MENU PARSER
+// ========================================
+
+function parseMenuCompetencia(texto) {
+
+  var data = [];
+
+  var regex =
+    /^\s*(?:Corte\s+(?:de\s+)?)?(Rib[\s-]*Eye|New[\s-]*York|Tomahawk|Porterhouse|Picaña|T[\s-]*Bone|Top Sirloin|Sirloin|Arrachera|Filete de res|Churrasco|Cowboy|Brisket|Cabrería|Short Rib|Asado de tira|Entraña|Vacío)\s*\(?\s*(\d+(?:[.,]\d+)?)\s*(kg|gramos|grms|grs|gr|g)\b\s*\)?\s*\$\s*([\d,]+(?:\.\d{1,2})?)/gim;
+
+  var match;
+
+  while ((match = regex.exec(texto)) !== null) {
+
+    var corte = normalizarCorteCompetencia(match[1]);
+
+    var gramos = parseFloat(
+      match[2].replace(",", ".")
+    );
+
+    if (match[3].toLowerCase() === "kg") {
+      gramos = gramos * 1000;
+    }
+
+    var precio = parseFloat(
+      match[4].replace(/,/g, "")
+    );
+
+    if (
+      corte &&
+      Number.isFinite(precio) &&
+      Number.isFinite(gramos) &&
+      precio > 0 &&
+      gramos > 0
+    ) {
+
+      data.push({
+        corte: corte,
+        gramos: gramos,
+        precio: precio
+      });
+
+    }
+
+  }
+
+  return data;
+
+}
+
+
+// ========================================
+// CUT NAME NORMALIZATION
+// ========================================
+
+function normalizarCorteCompetencia(nombre) {
+
+  var texto = nombre
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toUpperCase();
+
+  var cortes = [
+    [/RIB[\s-]*EYE/, "Rib Eye"],
+    [/NEW[\s-]*YORK/, "New York"],
+    [/TOMAHAWK/, "Tomahawk"],
+    [/PORTERHOUSE/, "Porterhouse"],
+    [/PICANA/, "Picaña"],
+    [/T[\s-]*BONE/, "T-Bone"],
+    [/TOP[\s-]*SIRLOIN/, "Top Sirloin"],
+    [/SIRLOIN/, "Sirloin"],
+    [/ARRACHERA/, "Arrachera"],
+    [/FILETE/, "Filete de res"],
+    [/CHURRASCO/, "Churrasco"],
+    [/COWBOY/, "Cowboy"],
+    [/BRISKET/, "Brisket"],
+    [/CABRERIA/, "Cabrería"],
+    [/SHORT[\s-]*RIB/, "Short Rib"],
+    [/ASADO DE TIRA/, "Asado de tira"],
+    [/ENTRANA/, "Entraña"],
+    [/VACIO/, "Vacío"]
+  ];
+
+  for (var i = 0; i < cortes.length; i++) {
+
+    if (cortes[i][0].test(texto)) {
+      return cortes[i][1];
+    }
+
+  }
+
+  return null;
+
+}
+
+
+// ========================================
+// HTML TEXT CLEANING
+// ========================================
+
+function limpiarMenuCompetencia(html) {
+
+  return html
+
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "")
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, "")
+
+    .replace(/<\/(?:li|tr|p|article)>/gi, "\n")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<[^>]+>/g, " ")
+
+    .replace(/&nbsp;|&#160;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&ntilde;/gi, "ñ")
+    .replace(/&aacute;/gi, "á")
+    .replace(/&eacute;/gi, "é")
+    .replace(/&iacute;/gi, "í")
+    .replace(/&oacute;/gi, "ó")
+    .replace(/&uacute;/gi, "ú")
+
+    .replace(/&#(\d+);/g, function(m, n) {
+      return String.fromCharCode(Number(n));
+    })
+
+    .replace(/[ \t]+/g, " ")
+    .trim();
+
+}
